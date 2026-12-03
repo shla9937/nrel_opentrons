@@ -22,21 +22,19 @@ def run(protocol: protocol_api.ProtocolContext):
     
     protocol.set_rail_lights(True)
     hs_mod.close_labware_latch()
-    hs_mod.set_target_temperature(celsius=37)
+    hs_mod.set_target_temperature(celsius=47)
     
     p300.pick_up_tip()
 
     start_time = time.time()
 
     for hour in range(0,48):
-        # if not protocol.is_simulating():
-        #     while time.time() - start_time < hour*3600:
-        #         protocol.delay(60)
         if not protocol.is_simulating():
-            while time.time() - start_time < hour*60:
-                protocol.delay(1)
-        hs_mod.deactivate_shaker()
+            while time.time() - start_time < hour*3600:
+                protocol.delay(60)
 
+        hs_mod.deactivate_shaker()
+        
         # pull from 5ml 
         p300.move_to(plate24['A1'].top(35))
         p300.aspirate(40, plate24['A1'].bottom(-15))
