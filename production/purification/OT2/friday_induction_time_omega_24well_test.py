@@ -6,9 +6,12 @@ import time
 metadata = {
     'protocolName': 'Friday induction Omega 24-well Test',
     'author': 'Shawn Laursen',
-    'description': '''Incubate 12 cultures at 15 mL each, taking samples every 3 hours over 24 hours and mixing them into lysis buffer.
+    'description': '''Incubate 12 cultures at 15 mL each.
+    Delay to expression X number of hours.
+    Sample every 3 hours over 24 hours and mixing them into lysis buffer.
     Collecting samples to run a dot blot on Monday.
-    Have to use cutoff tip, just wash in between. Lying about 10ml 24 well plate and 300µL 96 well for height (use 25 and 2ml plates).''',
+    Have to use cutoff tip, just wash in between. 
+    Lying about 10ml 24 well plate and 300µL 96 well for height (use 25 and 2ml plates).''',
     'apiLevel': '2.26'}
 
 def add_parameters(parameters: protocol_api.Parameters):
