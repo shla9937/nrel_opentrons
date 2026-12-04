@@ -47,14 +47,14 @@ def run(protocol: protocol_api.ProtocolContext):
     
     protocol.set_rail_lights(True)
     hs_mod.close_labware_latch()
-    hs_mod.set_target_temperature(celsius=47) # heat transfer makes it roughly 10 degrees off
+    hs_mod.set_target_temperature(celsius=45) # heat transfer makes it roughly 10 degrees off
     hs_mod.set_and_wait_for_shake_speed(900)
     p300.pick_up_tip()
 
     if not protocol.is_simulating():
         protocol.delay(hours=protocol.params.express_time)
 
-    hs_mod.set_target_temperature(celsius=35) # hopefully this is like 25
+    hs_mod.set_target_temperature(celsius=30) # hopefully this is like 25
     hs_mod.deactivate_shaker()
 
     start_time = time.time()
