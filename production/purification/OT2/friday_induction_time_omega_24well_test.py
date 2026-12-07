@@ -54,7 +54,7 @@ def run(protocol: protocol_api.ProtocolContext):
     if not protocol.is_simulating():
         protocol.delay(hours=protocol.params.express_time)
 
-    hs_mod.set_target_temperature(celsius=30) # hopefully this is like 25
+    hs_mod.set_target_temperature(celsius=25) # hopefully this is close to 25
     hs_mod.deactivate_shaker()
 
     start_time = time.time()

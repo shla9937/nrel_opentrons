@@ -2,6 +2,71 @@
 
 This repository is all of Shawn Laursen's scripts for Opentrons robots at NREL.
 
+## Flex Omega induction sampling
+
+[expression_time_omega_24well_flex.py](production/purification/flex/expression_time_omega_24well_flex.py)
+is an **unvalidated draft**, not a robot-qualified protocol. Import
+[omega_24_wellplate_25000ul.json](custom_labware/omega_24_wellplate_25000ul.json)
+and use API 2.28. The real Omega definition still contains estimated well
+positions, dimensions and adapter overlap; the official adapter does not
+validate those values. Confirm the plate's centre positions and seated height,
+and verify full-length tips and the complete 96-channel head clear the plate,
+adapter, heater-shaker and surrounding labware at every position before use.
+Simulation cannot establish physical clearance; do not run the protocol until
+the setup is qualified. The plate is
+uncovered: assess splash and aerosol risks and validate 900 rpm shaking before
+running it.
+
+| Flex slot | Contents |
+| --- | --- |
+| B1 | Heater-shaker, Opentrons Universal Flat Adapter, uncovered Omega plate |
+| A2 | With Fill plate enabled: Omega 600 mL reservoir with 420 mL medium |
+| A3 | With Fill plate enabled: Flex 96-tip adapter with a full 1000 uL tip rack |
+| C3 | NEST 195 mL single reservoir with 60 mL lysis buffer |
+| D1 | Trash bin |
+| D2 | Empty NEST 96-well 2 mL deep-well sample plate |
+| D3 | Flex 1000 uL tip rack, at least 49 full-length tips |
+
+With **Fill plate** off (the default), load 15 mL culture in each Omega well.
+With it on, start with an empty plate and load 420 mL medium in the Omega
+reservoir. The 96-channel head uses four tips per well, dispensing 1000 uL
+per tip three times and 750 uL once: 15 mL per well, 360 mL total, with
+60 mL remaining. Dispensing is 20 mm below the well tops. The robot opens
+the latch and pauses for manual inoculation
+on the heater-shaker; resume after inoculating to close the latch.
+
+The full-head fill is **not physically verified**. The plate definition uses
+an estimated 18.7 mm pitch while the tip groups are spaced 18 mm apart.
+Check every tip's clearance inside the wells at 20 mm depth, and verify 96-tip
+reservoir coverage and 3 mm bottom clearance, including the reservoir's V-shaped bottom.
+Verify medium reserve, dead volume, tip pickup and full-head disposal; the
+simulator does not prove any of these. Do not run until the setup is qualified.
+Testing mode does not change this fill.
+
+Columns 1-6 are proteins 1-6; rows A-D are their four replicates. The robot adds 500 uL buffer to
+sample plate columns 1-6, using one tip. After
+the selected expression delay, each protein is sampled at 0, 3, 6, 9, 12,
+15, 18 and 21 hours into rows A-H of the corresponding sample-plate column.
+Culture replicates A, B, C and D supply two consecutive timepoints each.
+Each sample uses a fresh tip, adds 1000 uL culture and mixes three times at
+500 uL; final sample volume is 1500 uL. The 60 mL reservoir fill supplies
+24 mL buffer plus 36 mL remaining; verify the 3 mm aspiration position and
+reservoir dead volume with the actual liquid and labware.
+
+The **Testing** parameter defaults to off. When enabled, expression-delay
+hours become seconds and the eight sampling targets become 0, 3, 6, 9, 12,
+15, 18 and 21 seconds. Only A1 and H6 receive lysis buffer; all 48 samples
+are still taken into their normal wells, so the other 46 contain culture
+without buffer. Robot operations can take longer than the shortened intervals,
+so overdue timepoints run as soon as possible rather than at precise times.
+
+As in the OT-2 protocol, the heater-shaker target is 45 °C during expression,
+then 25 °C during sampling, with 900 rpm shaking between timepoints; these
+are module targets, not measured culture temperatures. Sampling starts after
+the expression delay and subsequent timepoints are scheduled relative to the
+first; individual transfers take time. The plate remains at ambient deck
+conditions after the heater is turned off at the end.
+
 ## Flex 96-well inoculation
 
 [innoculation_96well_flex.py](production/purification/Flex/innoculation_96well_flex.py) is a standalone protocol using the Flex 96-channel head, chilled PCR plate and NEST 96-well 2 mL culture plate. Select the DNA start well, construct count and reconstitution setting at runtime. Well numbering is column-wise: A1=1, B1=2, H1=8, A2=9. Selections cannot extend beyond H12.
