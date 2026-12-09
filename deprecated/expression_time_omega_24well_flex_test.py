@@ -64,7 +64,7 @@ def fill_plate(protocol):
         x=(cultures['A6'].top().point.x - cultures['A1'].top().point.x) / 2 - 49.5,
         y=(cultures['D1'].top().point.y - cultures['A1'].top().point.y) / 2 + 31.5))
     for volume in (1000, 1000, 1000, 750):
-        pipette.aspirate(volume, media['A1'].meniscus(z=-5, target='end'))
+        pipette.aspirate(volume, media['A1'].meniscus(z=-1, target='end'))
         pipette.dispense(volume, dispense_location)
     pipette.drop_tip()
     pipette.configure_nozzle_layout(style=protocol_api.SINGLE, start='H12', tip_racks=[tips])
@@ -82,7 +82,7 @@ def inoculate(protocol):
 
 def prepare_samples(protocol):
     pipette.configure_nozzle_layout(style=protocol_api.COLUMN, start='A12', tip_racks=[tips])
-    pipette.transfer(500, [well.meniscus(z=-5, target='end') for well in buffer.wells()[:3]],
+    pipette.transfer(500, [well.meniscus(z=-1, target='end') for well in buffer.wells()[:3]],
                      samples.rows()[0][:6], new_tip='once')
 
 

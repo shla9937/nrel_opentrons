@@ -64,7 +64,7 @@ def fill_plate(protocol):
         x=(cultures['A6'].top().point.x - cultures['A1'].top().point.x) / 2 - 49.5,
         y=(cultures['D1'].top().point.y - cultures['A1'].top().point.y) / 2 + 31.5))
     for volume in (1000, 1000, 1000, 750):
-        pipette.aspirate(volume, media['A1'].meniscus(z=-5, target='end'))
+        pipette.aspirate(volume, media['A1'].meniscus(z=-1, target='end'))
         pipette.dispense(volume, dispense_location)
     pipette.drop_tip()
     pipette.configure_nozzle_layout(style=protocol_api.SINGLE, start='H12', tip_racks=[tips])
@@ -82,14 +82,14 @@ def inoculate(protocol):
 
 def prepare_samples(protocol):
     pipette.configure_nozzle_layout(style=protocol_api.COLUMN, start='A12', tip_racks=[tips])
-    pipette.transfer(500, [well.meniscus(z=-5, target='end') for well in buffer.wells()[:3]],
+    pipette.transfer(500, [well.meniscus(z=-1, target='end') for well in buffer.wells()[:3]],
                      samples.rows()[0][:6], new_tip='once')
 
 
 def express(protocol):
     heater_shaker.set_target_temperature(celsius=45) # roughly 37C
     heater_shaker.set_shake_speed(900)
-    for hour in range(0, 28):
+    for hour in range(0, 24): # this is 4 hours ahead of schedule to get a -4 point
         if not protocol.is_simulating():
             protocol.delay(seconds=3600) # only count hour chunks instead of one long call (ended badly last time)
 
@@ -100,14 +100,14 @@ def sample_cultures(protocol):
     heater_shaker.deactivate_shaker()
     start_time = time.time()
 
-    for hour in range(0, 24, 3):
+    for hour in range(0, 32, 4): # -4, 0, 4, 8, 12, 16, 20, 14 hour timepoints
         if not protocol.is_simulating():
             while time.time() - start_time < hour * 3600:
                 protocol.delay(seconds=60)
 
         heater_shaker.deactivate_shaker()
-        source_row = 'ABCD'[hour // 6]
-        destination_row = 'ABCDEFGH'[hour // 3]
+        source_row = 'ABCD'[hour // 8]
+        destination_row = 'ABCDEFGH'[hour // 4]
         for column in range(1, 7):
             source = cultures[f'{source_row}{column}']
             destination = samples[f'{destination_row}{column}']
