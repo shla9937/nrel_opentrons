@@ -30,7 +30,32 @@
             "yDimension": 71.3,
             "x": 63.88,
             "y": 42.74,
-            "z": 7.3
+            "z": 7.3,
+            "geometryDefinitionId": "assumedShallowV"
+        }
+    },
+    "innerLabwareGeometry": {
+        "assumedShallowV": {
+            "sections": [
+                {
+                    "shape": "cuboidal",
+                    "topHeight": 79.9162581884,
+                    "bottomHeight": 5,
+                    "topXDimension": 108.7,
+                    "topYDimension": 71.3,
+                    "bottomXDimension": 108.7,
+                    "bottomYDimension": 71.3
+                },
+                {
+                    "shape": "cuboidal",
+                    "topHeight": 5,
+                    "bottomHeight": 0,
+                    "topXDimension": 108.7,
+                    "topYDimension": 71.3,
+                    "bottomXDimension": 108.7,
+                    "bottomYDimension": 0
+                }
+            ]
         }
     },
     "groups": [

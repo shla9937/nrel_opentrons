@@ -4,9 +4,10 @@ This repository is all of Shawn Laursen's scripts for Opentrons robots at NREL.
 
 ## Flex Omega induction sampling
 
-[expression_time_omega_24well_flex.py](production/purification/flex/expression_time_omega_24well_flex.py)
+[expression_time_omega_24well_flex.py](production/purification/Flex/expression_time_omega_24well_flex.py)
 is an **unvalidated draft**, not a robot-qualified protocol. Import
 [omega_24_wellplate_25000ul.json](custom_labware/omega_24_wellplate_25000ul.json)
+and [omega_1_reservoir_600ml.json](custom_labware/omega_1_reservoir_600ml.json)
 and use API 2.28. The real Omega definition still contains estimated well
 positions, dimensions and adapter overlap; the official adapter does not
 validate those values. Confirm the plate's centre positions and seated height,
@@ -20,51 +21,68 @@ running it.
 | Flex slot | Contents |
 | --- | --- |
 | B1 | Heater-shaker, Opentrons Universal Flat Adapter, uncovered Omega plate |
-| A2 | With Fill plate enabled: Omega 600 mL reservoir with 420 mL medium |
-| A3 | With Fill plate enabled: Flex 96-tip adapter with a full 1000 uL tip rack |
-| C3 | NEST 195 mL single reservoir with 60 mL lysis buffer |
+| A2 | Omega 600 mL reservoir with 420 mL medium |
+| A3 | Flex 96-tip adapter with a full 1000 uL tip rack |
+| C3 | NEST 12-channel 15 mL reservoir, channels A1-A3 each with 10 mL lysis buffer |
 | D1 | Trash bin |
 | D2 | Empty NEST 96-well 2 mL deep-well sample plate |
-| D3 | Flex 1000 uL tip rack, at least 49 full-length tips |
+| D3 | Flex 1000 uL tip rack, with full columns 1-7 (56 full-length tips) |
 
-With **Fill plate** off (the default), load 15 mL culture in each Omega well.
-With it on, start with an empty plate and load 420 mL medium in the Omega
-reservoir. The 96-channel head uses four tips per well, dispensing 1000 uL
+Start with an empty plate and load 420 mL medium in the Omega reservoir.
+The 96-channel head uses four tips per well, dispensing 1000 uL
 per tip three times and 750 uL once: 15 mL per well, 360 mL total, with
 60 mL remaining. Dispensing is 20 mm below the well tops. The robot opens
 the latch and pauses for manual inoculation
 on the heater-shaker; resume after inoculating to close the latch.
 
+The reservoir's liquid-height model assumes a 5 mm-tall V trough below a
+108.7 × 71.3 mm rectangular section. The model reaches the rated 600 mL at
+79.92 mm above the well bottom, below the 83.3 mm well depth. It is an
+approximation, not a measured profile. Replace the old reservoir definition
+by reimporting the updated JSON before reanalysing the protocol. Media
+aspiration targets 5 mm below the predicted end-of-aspiration meniscus.
+At 60 mL remaining, the predicted tip position is only 0.24 mm above the
+highest part of the assumed V floor; that is not a verified clearance.
+
 The full-head fill is **not physically verified**. The plate definition uses
 an estimated 18.7 mm pitch while the tip groups are spaced 18 mm apart.
-Check every tip's clearance inside the wells at 20 mm depth, and verify 96-tip
-reservoir coverage and 3 mm bottom clearance, including the reservoir's V-shaped bottom.
-Verify medium reserve, dead volume, tip pickup and full-head disposal; the
-simulator does not prove any of these. Do not run until the setup is qualified.
-Testing mode does not change this fill.
+Check every tip's clearance inside the plate wells at 20 mm depth. Verify
+reservoir liquid heights and clearance and submersion for all 96 tips across
+the four aspirations, as well as medium reserve, dead volume, tip pickup and
+full-head disposal. Simulation does not establish these; do not run until
+the setup is qualified.
 
-Columns 1-6 are proteins 1-6; rows A-D are their four replicates. The robot adds 500 uL buffer to
-sample plate columns 1-6, using one tip. After
+Columns 1-6 are proteins 1-6; rows A-D are their four replicates. The robot
+uses one column of eight tips to distribute 500 uL buffer into every well of
+sample plate columns 1-6. A single `transfer` call pairs reservoir channels
+A1, A2 and A3 with two consecutive sample-plate columns each. Its `once` tip
+policy uses one eight-tip column for all six destination columns. Each
+reservoir channel supplies 16 wells (8 mL total); 2 mL remains nominally.
+Treat the 2 mL dead-volume allowance as unverified, and confirm the actual
+usable volume and aspiration height. The protocol then switches back to
+single-tip pickup for sampling. After
 the selected expression delay, each protein is sampled at 0, 3, 6, 9, 12,
 15, 18 and 21 hours into rows A-H of the corresponding sample-plate column.
 Culture replicates A, B, C and D supply two consecutive timepoints each.
 Each sample uses a fresh tip, adds 1000 uL culture and mixes three times at
-500 uL; final sample volume is 1500 uL. The 60 mL reservoir fill supplies
-24 mL buffer plus 36 mL remaining; verify the 3 mm aspiration position and
-reservoir dead volume with the actual liquid and labware.
-
-The **Testing** parameter defaults to off. When enabled, expression-delay
-hours become seconds and the eight sampling targets become 0, 3, 6, 9, 12,
-15, 18 and 21 seconds. Only A1 and H6 receive lysis buffer; all 48 samples
-are still taken into their normal wells, so the other 46 contain culture
-without buffer. Robot operations can take longer than the shortened intervals,
-so overdue timepoints run as soon as possible rather than at precise times.
+500 uL; final sample volume is 1500 uL. Physically verify that all eight tips
+clear each reservoir channel at the 3 mm aspiration height, and check liquid
+depth, usable volume, dead volume and partial-head clearance before use.
+Neither custom Omega geometry nor the NEST reservoir/tip clearances are
+physically qualified by the definition or simulation.
 
 As in the OT-2 protocol, the heater-shaker target is 45 °C during expression,
 then 25 °C during sampling, with 900 rpm shaking between timepoints; these
-are module targets, not measured culture temperatures. Sampling starts after
-the expression delay and subsequent timepoints are scheduled relative to the
-first; individual transfers take time. The plate remains at ambient deck
+are module targets, not measured culture temperatures. Temperature and shake
+speed commands do not wait for their targets: the expression delay begins
+before the module necessarily reaches 45 °C or 900 rpm, and sampling begins
+before it necessarily reaches 25 °C. Shaking stops before each sample and
+restarts without waiting for 900 rpm after each six-sample group. After the
+final six samples it starts again, waits for that asynchronous shake task to
+complete, then stops the shaker to avoid a start/stop race. Stopping waits for
+the shaker to stop and home.
+Subsequent timepoints are scheduled relative to the first; individual
+transfers take time. The plate remains at ambient deck
 conditions after the heater is turned off at the end.
 
 ## Flex 96-well inoculation
