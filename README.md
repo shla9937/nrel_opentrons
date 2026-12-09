@@ -26,7 +26,7 @@ running it.
 | C3 | NEST 12-channel 15 mL reservoir, channels A1-A3 each with 10 mL lysis buffer |
 | D1 | Trash bin |
 | D2 | Empty NEST 96-well 2 mL deep-well sample plate |
-| D3 | Flex 1000 uL tip rack, with full columns 1-7 (56 full-length tips) |
+| D3 | Full Flex 1000 uL tip rack, all 96 full-length tips |
 
 Start with an empty plate and load 420 mL medium in the Omega reservoir.
 The 96-channel head uses four tips per well, dispensing 1000 uL
@@ -40,8 +40,8 @@ The reservoir's liquid-height model assumes a flat bottom and a single
 77.42 mm above the well bottom, below the 83.3 mm well depth. It is an
 approximation, not a measured profile. Replace the old reservoir definition
 by reimporting the updated JSON before reanalysing the protocol. Media
-aspiration targets 5 mm below the predicted end-of-aspiration meniscus.
-At 60 mL remaining, the predicted tip position is 2.74 mm above the
+aspiration targets 1 mm below the predicted end-of-aspiration meniscus.
+At 60 mL remaining, the predicted tip position is 6.74 mm above the
 assumed flat bottom; that is not a verified clearance.
 
 The full-head fill is **not physically verified**. The plate definition uses
@@ -52,24 +52,37 @@ the four aspirations, as well as medium reserve, dead volume, tip pickup and
 full-head disposal. Simulation does not establish these; do not run until
 the setup is qualified.
 
-Columns 1-6 are proteins 1-6; rows A-D are their four replicates. The robot
-uses one column of eight tips to distribute 500 uL buffer into every well of
-sample plate columns 1-6. A single `transfer` call pairs reservoir channels
-A1, A2 and A3 with two consecutive sample-plate columns each. Its `once` tip
-policy uses one eight-tip column for all six destination columns. Each
-reservoir channel supplies 16 wells (8 mL total); 2 mL remains nominally.
-Treat the 2 mL dead-volume allowance as unverified, and confirm the actual
-usable volume and aspiration height. The protocol then switches back to
-single-tip pickup for sampling. After
-the selected expression delay, each protein is sampled at 0, 3, 6, 9, 12,
-15, 18 and 21 hours into rows A-H of the corresponding sample-plate column.
-Culture replicates A, B, C and D supply two consecutive timepoints each.
-Each sample uses a fresh tip, adds 1000 uL culture and mixes three times at
-500 uL; final sample volume is 1500 uL. Physically verify that all eight tips
-clear each reservoir channel at the 3 mm aspiration height, and check liquid
-depth, usable volume, dead volume and partial-head clearance before use.
-Neither custom Omega geometry nor the NEST reservoir/tip clearances are
-physically qualified by the definition or simulation.
+Proteins 1–6 occupy paired culture wells A/B in columns 1–6; proteins 7–12
+occupy paired wells C/D in columns 1–6. After 24 hours of expression the
+robot samples at nominal timepoints **−4, 0, 4, 8, 12, 16, 20 and 24 hours**:
+the first well of each pair supplies the first four timepoints, and the second
+supplies the last four. Sample-plate columns 1–12 correspond to proteins
+1–12, with rows A–H corresponding to the eight timepoints.
+
+The robot uses the eight tips in D3 column 1 to add 250 uL lysis buffer per
+sample well. Reservoir A1 supplies sample columns 1–4, A2 supplies 5–8 and
+A3 supplies 9–12. Each source supplies 8 mL, leaving 2 mL nominally. The
+end-of-aspiration meniscus target is 1 mm below the modelled surface; for
+the final draw from each source the NEST definition predicts a surface
+4.39 mm above the bottom and a target at 3.39 mm. Verify submersion for
+**all eight tips**, source geometry, dead volume and usable reserve physically;
+simulation does not establish them.
+
+The robot returns those eight buffer tips to D3 column 1, resets the rack's
+software tip tracking, and automatically repicks them singly for the
+**first eight samples** (proteins 1–8 at −4 h).
+Buffer residue can enter those culture wells. The remaining 88 samples use
+fresh tips from columns 2–12, in column-wise order. Each tip is discarded
+after its sample. The ordering clears earlier positions before the
+partial head passes over them; verify pickup, return and inactive-nozzle
+clearance physically. See the [Opentrons tip-return documentation](https://docs.opentrons.com/python-api/building-block-commands/pipette-tips/#working-with-used-tips).
+
+Each sample adds 500 uL culture and mixes three times at 250 uL, for a
+nominal total of 750 uL. Each culture well supplies four samples and ends
+with 13 mL. The estimated Omega geometry predicts a 45.28 mm liquid height
+at 13 mL, above the 10 mm source pickup height; neither this geometry nor
+actual submersion, tip clearance or mixing performance has been verified
+physically.
 
 As in the OT-2 protocol, the heater-shaker target is 45 °C during expression,
 then 25 °C during sampling, with 900 rpm shaking between timepoints; these
@@ -77,8 +90,8 @@ are module targets, not measured culture temperatures. Temperature and shake
 speed commands do not wait for their targets: the expression delay begins
 before the module necessarily reaches 45 °C or 900 rpm, and sampling begins
 before it necessarily reaches 25 °C. Shaking stops before each sample and
-restarts without waiting for 900 rpm after each six-sample group. After the
-final six samples it starts again, waits for that asynchronous shake task to
+restarts without waiting for 900 rpm after each twelve-sample group. After the
+final twelve samples it starts again, waits for that asynchronous shake task to
 complete, then stops the shaker to avoid a start/stop race. Stopping waits for
 the shaker to stop and home.
 Subsequent timepoints are scheduled relative to the first; individual

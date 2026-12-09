@@ -1,12 +1,10 @@
-"""Simulation checks, not physical qualification of the Omega setup."""
+"""API simulation checks; these do not physically qualify the Omega setup."""
 
 import importlib.util
 import json
 from pathlib import Path
-import re
-from types import SimpleNamespace
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from opentrons import protocol_api, simulate
 from opentrons.hardware_control.types import CriticalPoint
@@ -17,49 +15,124 @@ ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = ROOT / 'production/purification/Flex/expression_time_omega_24well_flex.py'
 
 
-class FridayInductionFlexTests(unittest.TestCase):
+def load_protocol():
+    spec = importlib.util.spec_from_file_location('expression_time_flex', PROTOCOL)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ExpressionTimeFlexTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        definitions = {
+            name: json.loads((ROOT / 'custom_labware' / f'{name}.json').read_text())
+            for name in ('omega_24_wellplate_25000ul', 'omega_1_reservoir_600ml')
+        }
+        cls.ctx = simulate.get_protocol_api('2.28', robot_type='Flex', extra_labware=definitions)
+        cls.module = load_protocol()
+        cls.culture_locations = []
+        cls.fill_locations = []
+        aspirate, dispense = InstrumentContext.aspirate, InstrumentContext.dispense
+
+        def capture_aspirate(instrument, volume, location, *args, **kwargs):
+            if volume == 500:
+                cls.culture_locations.append(location)
+            return aspirate(instrument, volume, location, *args, **kwargs)
+
+        def capture_dispense(instrument, volume, location, *args, **kwargs):
+            if len(cls.fill_locations) < 4:
+                cls.fill_locations.append((volume, location))
+            return dispense(instrument, volume, location, *args, **kwargs)
+
+        with patch.object(InstrumentContext, 'aspirate', capture_aspirate), \
+             patch.object(InstrumentContext, 'dispense', capture_dispense):
+            cls.module.run(cls.ctx)
+        cls.commands = cls.ctx.commands()
+
+    def test_buffer_transfer_and_return(self):
+        commands = self.commands
+        transfers = [c for c in commands if c.startswith('Transferring 250.0 from')]
+        self.assertEqual(len(transfers), 12)
+        for index, command in enumerate(transfers):
+            self.assertIn(f'from A{index // 4 + 1} of NEST 12 Well', command)
+            self.assertIn(f'to A{index + 1} of NEST 96 Deep', command)
+        aspirations = [c for c in commands if c.startswith('Aspirating 250.0 uL from')
+                       and 'NEST 12 Well Reservoir' in c]
+        self.assertEqual(len(aspirations), 12)
+        first = next(i for i, c in enumerate(commands)
+                     if c.startswith('Picking up tip from A1') and 'slot D3' in c)
+        returning = next(i for i, c in enumerate(commands) if c.startswith('Returning tip'))
+        self.assertLess(first, returning)
+        self.assertTrue(any('Dropping tip into A1 of Opentrons Flex 96 Tip Rack' in c
+                            for c in commands[returning:]))
+
+    def test_protocol_file_simulates(self):
         with PROTOCOL.open() as protocol_file:
             log, _ = simulate.simulate(
                 protocol_file, custom_labware_paths=[str(ROOT / 'custom_labware')])
-        cls.commands = []
-        operation = ''
-        for entry in log:
-            text = entry.get('payload', {}).get('text')
-            if not text:
-                continue
-            if entry['level'] == 0:
-                operation = text.split(' ', 1)[0]
-            if (entry['level'] == 0
-                    or (operation == 'Transferring' and entry['level'] == 1)
-                    or (operation == 'Distributing' and entry['level'] <= 2)):
-                cls.commands.append(text)
+        texts = [entry.get('payload', {}).get('text', '') for entry in log]
+        self.assertEqual(sum(text.startswith('Transferring 500.0 from')
+                             and 'Omega E-Z Select' in text for text in texts), 96)
+        self.assertEqual(sum(text.startswith('Picking up tip') and 'slot D3' in text
+                             for text in texts), 97)
 
-    def test_buffer_destinations(self):
-        buffer_aspirations = [
-            command for command in self.commands
-            if command.startswith('Aspirating 500.0 uL from A')
-            and 'of NEST 12 Well Reservoir 15 mL' in command
-        ]
-        destinations = [
-            re.search(r'into ([A-H]\d+) of NEST 96 Deep', command).group(1)
-            for command in self.commands
-            if command.startswith('Dispensing 500.0 uL into')
-        ]
-        self.assertEqual(len(buffer_aspirations), 6)
-        expected_sources = ('A1', 'A1', 'A2', 'A2', 'A3', 'A3')
-        self.assertTrue(all(f'from {source} of NEST 12 Well Reservoir 15 mL' in command
-                            for source, command in zip(expected_sources, buffer_aspirations)))
-        self.assertEqual(destinations, [f'A{column}' for column in range(1, 7)])
-        transfers = [
-            command for command in self.commands if command.startswith('Transferring 500.0')
-        ]
-        self.assertEqual(len(transfers), 1)
-        self.assertIn('from A1 of NEST 12 Well Reservoir 15 mL', transfers[0])
-        self.assertIn('to A1 of NEST 96 Deep Well Plate 2 mL', transfers[0])
+    def test_sample_mapping_and_tip_inventory(self):
+        commands = self.commands
+        pickups = [c for c in commands if c.startswith('Picking up tip') and 'slot D3' in c]
+        self.assertEqual(len(pickups), 97)
+        self.assertTrue(all(not well.has_tip for well in self.module.fill_tips.wells()))
+        names = [c.split('from ')[1].split(' of ')[0] for c in pickups]
+        expected = [f'{row}{col}' for col in range(1, 13) for row in 'ABCDEFGH']
+        self.assertEqual(names, ['A1'] + expected)
+        transfers = [c for c in commands if c.startswith('Transferring 500.0 from')
+                     and 'Omega E-Z Select' in c]
+        self.assertEqual(len(transfers), 96)
+        for index, command in enumerate(transfers):
+            timepoint, protein = divmod(index, 12)
+            row = ('AB' if protein < 6 else 'CD')[timepoint // 4]
+            source = f'{row}{protein % 6 + 1}'
+            destination = f'{"ABCDEFGH"[timepoint]}{protein + 1}'
+            self.assertIn(f'from {source} of Omega', command)
+            self.assertIn(f'to {destination} of NEST 96 Deep', command)
+            self.assertEqual(self.culture_locations[index].point,
+                             self.module.cultures[source].bottom(10).point)
+        self.assertEqual(sum(c.startswith('Mixing 3 times with a volume of 250')
+                             for c in commands), 96)
+        transfer_indices = [i for i, c in enumerate(commands)
+                            if c.startswith('Transferring 500.0 from') and 'Omega E-Z Select' in c]
+        for index, start in enumerate(transfer_indices):
+            end = transfer_indices[index + 1] if index < 95 else len(commands)
+            section = commands[start:end]
+            self.assertEqual(sum(c.startswith('Picking up tip') and 'slot D3' in c
+                                 for c in section), 1)
+            self.assertEqual(sum(c.startswith('Dropping tip') for c in section), 1)
 
-    def test_buffer_column_geometry_and_tip_inventory(self):
+        # Model physical occupancy, including the returned buffer tips.
+        occupied = {(row, col) for col in range(1, 13) for row in range(8)}
+        for name in names[1:]:
+            row, col = 'ABCDEFGH'.index(name[0]), int(name[1:])
+            overlapping = {(r, c) for r, c in occupied if r <= row and c <= col}
+            self.assertEqual(overlapping, {(row, col)}, name)
+            occupied.remove((row, col))
+        self.assertFalse(occupied)
+
+    def test_tracked_reserves_and_heights(self):
+        state = self.ctx._core._engine_client.state.geometry
+        volume = lambda labware, name: state.get_current_well_volume(labware._core.labware_id, name)
+        self.assertEqual(volume(self.module.media, 'A1'), 60000)
+        for name in ('A1', 'A2', 'A3'):
+            self.assertEqual(volume(self.module.buffer, name), 2000)
+            self.assertAlmostEqual(state.get_meniscus_height(
+                self.module.buffer._core.labware_id, name), 4.3874, places=3)
+        for column in range(1, 7):
+            for row in 'ABCD':
+                name = f'{row}{column}'
+                self.assertEqual(volume(self.module.cultures, name), 13000)
+                self.assertAlmostEqual(state.get_meniscus_height(
+                    self.module.cultures._core.labware_id, name), 45.276, places=3)
+
+    def test_buffer_nozzle_geometry(self):
         module = load_protocol()
         ctx = simulate.get_protocol_api('2.28', robot_type='Flex')
         ctx.load_trash_bin('D1')
@@ -67,129 +140,36 @@ class FridayInductionFlexTests(unittest.TestCase):
         module.buffer = ctx.load_labware('nest_12_reservoir_15ml', 'C3')
         module.samples = ctx.load_labware('nest_96_wellplate_2ml_deep', 'D2')
         module.pipette = ctx.load_instrument('flex_96channel_1000')
-        state = ctx._core._engine_client.state
-        original_aspirate = InstrumentContext.aspirate
-        positions = []
+        liquid = ctx.define_liquid(name='lysis', description='buffer', display_color='#D4AD32')
+        for well in module.buffer.wells()[:3]:
+            well.load_liquid(liquid=liquid, volume=10000)
+        original = InstrumentContext.aspirate
+        geometry = []
 
-        def record_aspirate(instrument, volume, location, *args, **kwargs):
-            nozzle_map = state.pipettes.get_nozzle_configuration(instrument._core.pipette_id)
-            positions.append((volume, location, nozzle_map,
-                              state.motion.get_critical_point_for_wells_in_labware(
-                                  module.buffer._core.labware_id)))
-            return original_aspirate(instrument, volume, location, *args, **kwargs)
+        def capture(instrument, volume, location, *args, **kwargs):
+            state = ctx._core._engine_client.state
+            nozzles = state.pipettes.get_nozzle_configuration(instrument._core.pipette_id)
+            critical = state.motion.get_critical_point_for_wells_in_labware(module.buffer._core.labware_id)
+            geometry.append((volume, nozzles, critical, location))
+            return original(instrument, volume, location, *args, **kwargs)
 
-        with patch.object(InstrumentContext, 'aspirate', record_aspirate):
+        with patch.object(InstrumentContext, 'aspirate', capture):
             module.prepare_samples(ctx)
-        self.assertEqual([volume for volume, *_ in positions], [500] * 6)
-        self.assertEqual(sum(volume * 8 for volume, *_ in positions), 24000)
-        expected_sources = ('A1', 'A1', 'A2', 'A2', 'A3', 'A3')
-        for source, (_, location, nozzles, critical_point) in zip(expected_sources, positions):
-            well = module.buffer[source]
-            self.assertEqual(location.point, well.bottom(3).point)
-            self.assertEqual(critical_point, CriticalPoint.Y_CENTER)
+        self.assertEqual(len(geometry), 12)
+        self.assertEqual(sum(v * 8 for v, _, _, _ in geometry), 24000)
+        for _, nozzles, critical, location in geometry:
             self.assertEqual(list(nozzles.rows), list('ABCDEFGH'))
             self.assertEqual(list(nozzles.columns), ['12'])
-            self.assertAlmostEqual(
-                abs(nozzles.back_left_nozzle_offset.y - nozzles.front_right_nozzle_offset.y), 63)
-            self.assertGreater(well.width / 2 - 31.5, 0)
-        commands = ctx.commands()
-        pickups = [command for command in commands if command.startswith('Picking up tip')]
-        self.assertEqual(len(pickups), 1)
-        self.assertIn('from A1 of Opentrons Flex 96 Tip Rack', pickups[0])
-        self.assertEqual(sum(command.startswith('Dispensing 500.0 uL into') for command in commands), 6)
-        self.assertIn('NozzleLayout.SINGLE', commands[-1])
+            self.assertEqual(critical, CriticalPoint.Y_CENTER)
+            self.assertEqual(location.point.z, -1)
+            self.assertEqual(location.meniscus_tracking.name, 'END')
+            self.assertAlmostEqual(abs(nozzles.back_left_nozzle_offset.y -
+                                       nozzles.front_right_nozzle_offset.y), 63)
+        self.assertGreater(module.buffer['A1'].width / 2 - 31.5, 0)
+        self.assertTrue(all(well.has_tip for well in module.tips.wells()))
+        self.assertTrue(module.tips['A2'].has_tip)
 
-    def test_sample_mapping_and_fresh_tips(self):
-        commands = [
-            command for command in self.commands
-            if command.startswith((
-                'Picking up tip', 'Dropping tip', 'Aspirating 1000.0 uL',
-                'Dispensing 1000.0 uL', 'Mixing 3 times'))
-        ]
-        first_sample = next(
-            i - 1 for i, command in enumerate(commands)
-            if command.startswith('Aspirating 1000.0 uL from')
-            and 'Omega E-Z Select' in command)
-        self.assertEqual(len(commands[first_sample:]), 48 * 5)
-        for index in range(48):
-            start = first_sample + index * 5
-            pickup, aspirate, dispense, mix, drop = commands[start:start + 5]
-            timepoint, protein = divmod(index, 6)
-            source = f'{"ABCD"[timepoint // 2]}{protein + 1}'
-            destination = f'{"ABCDEFGH"[timepoint]}{protein + 1}'
-            self.assertTrue(pickup.startswith('Picking up tip'), pickup)
-            self.assertIn(f'from {source} of Omega', aspirate)
-            self.assertIn(f'into {destination} of NEST 96 Deep', dispense)
-            self.assertTrue(mix.startswith('Mixing 3 times with a volume of 500'), mix)
-            self.assertTrue(drop.startswith('Dropping tip'), drop)
-            tip = f'{"ABCDEFGH"[index % 8]}{index // 8 + 2}'
-            self.assertIn(f'from {tip} of Opentrons Flex 96 Tip Rack', pickup)
-        pickups = [
-            command for command in self.commands if command.startswith('Picking up tip')
-        ]
-        self.assertEqual(len(pickups), 50)
-        protocol_pickups = [command for command in pickups if 'on slot D3' in command]
-        self.assertEqual(len(protocol_pickups), 49)
-        self.assertIn('from A1 of Opentrons Flex 96 Tip Rack', protocol_pickups[0])
-
-    def test_expression_parameter_only(self):
-        parameters = MagicMock()
-        load_protocol().add_parameters(parameters)
-        parameters.add_int.assert_called_once_with(
-            variable_name='express_time', display_name='Time to expression',
-            description='Hours before sampling starts', default=28, minimum=0,
-            maximum=48, unit='hours')
-        parameters.add_bool.assert_not_called()
-
-    def test_normal_timing(self):
-        module = load_protocol()
-        ctx = MagicMock()
-        ctx.params = SimpleNamespace(express_time=2)
-        ctx.is_simulating.return_value = False
-        clock = [0]
-        sample_times = []
-
-        def delay(*, seconds=0, minutes=0):
-            clock[0] += seconds + 60 * minutes
-
-        def transfer(volume, *args, **kwargs):
-            if volume == 1000:
-                sample_times.append(clock[0])
-
-        ctx.delay.side_effect = delay
-        ctx.load_instrument.return_value.transfer.side_effect = transfer
-        with patch.object(module.time, 'monotonic', side_effect=lambda: clock[0]):
-            module.run(ctx)
-        self.assertEqual(sample_times, [
-            2 * 3600 + hour * 3600
-            for hour in range(0, 24, 3) for _ in range(6)])
-        self.assertEqual([call.kwargs for call in ctx.delay.call_args_list[:2]],
-                         [{'seconds': 3600}, {'seconds': 3600}])
-        self.assertTrue(all(call.kwargs == {'seconds': 60}
-                            for call in ctx.delay.call_args_list[2:]))
-
-    def test_expression_starts_without_waiting_for_targets(self):
-        module = load_protocol()
-        module.heater_shaker = MagicMock()
-        ctx = MagicMock()
-        ctx.params = SimpleNamespace(express_time=2)
-        ctx.is_simulating.return_value = False
-        events = MagicMock()
-        events.attach_mock(module.heater_shaker, 'shaker')
-        events.attach_mock(ctx, 'protocol')
-
-        module.express(ctx)
-
-        self.assertEqual(events.mock_calls, [
-            unittest.mock.call.shaker.set_target_temperature(celsius=45),
-            unittest.mock.call.shaker.set_shake_speed(900),
-            unittest.mock.call.protocol.is_simulating(),
-            unittest.mock.call.protocol.delay(seconds=3600),
-            unittest.mock.call.protocol.is_simulating(),
-            unittest.mock.call.protocol.delay(seconds=3600),
-        ])
-
-    def test_sampling_restarts_after_each_six_sample_group(self):
+    def test_timing_and_final_shake(self):
         module = load_protocol()
         module.heater_shaker = MagicMock()
         module.pipette = MagicMock()
@@ -197,153 +177,100 @@ class FridayInductionFlexTests(unittest.TestCase):
         module.cultures = MagicMock()
         module.samples = MagicMock()
         ctx = MagicMock()
-        ctx.is_simulating.return_value = True
+        ctx.is_simulating.return_value = False
+        clock = [0]
+        sampled = []
+        ctx.delay.side_effect = lambda *, seconds: clock.__setitem__(0, clock[0] + seconds)
+        module.pipette.transfer.side_effect = lambda *a, **k: sampled.append(clock[0])
         events = MagicMock()
         events.attach_mock(module.heater_shaker, 'shaker')
         events.attach_mock(module.pipette, 'pipette')
         events.attach_mock(ctx, 'protocol')
+        with patch.object(module.time, 'time', side_effect=lambda: clock[0]):
+            module.sample_cultures(ctx)
+        self.assertEqual(sampled, [hour * 3600 for hour in range(0, 32, 4) for _ in range(12)])
+        self.assertEqual(module.pipette.transfer.call_count, 96)
+        self.assertTrue(all(c.kwargs['new_tip'] == 'once'
+                            for c in module.pipette.transfer.call_args_list))
+        module.pipette.pick_up_tip.assert_not_called()
+        module.pipette.drop_tip.assert_not_called()
+        shake = [c for c in events.mock_calls if c[0] in (
+            'shaker.set_shake_speed', 'shaker.deactivate_shaker',
+            'shaker.deactivate_heater', 'protocol.wait_for_tasks')]
+        self.assertEqual(shake[-4:], [call.shaker.set_shake_speed(900),
+                         call.protocol.wait_for_tasks([module.heater_shaker.set_shake_speed.return_value]),
+                         call.shaker.deactivate_heater(), call.shaker.deactivate_shaker()])
+        self.assertEqual(module.heater_shaker.set_shake_speed.call_count, 8)
+        actions = [c[0] for c in events.mock_calls if c[0] in
+                   ('shaker.deactivate_shaker', 'shaker.set_shake_speed', 'pipette.transfer')]
+        self.assertEqual(actions, ['shaker.deactivate_shaker'] +
+                         (['shaker.deactivate_shaker'] + ['pipette.transfer'] * 12 +
+                          ['shaker.set_shake_speed']) * 8 + ['shaker.deactivate_shaker'])
 
-        module.sample_cultures(ctx)
+    def test_return_precedes_tip_tracking_reset(self):
+        module = load_protocol()
+        module.pipette = MagicMock()
+        module.tips = MagicMock()
+        module.buffer = MagicMock()
+        module.samples = MagicMock()
+        events = MagicMock()
+        events.attach_mock(module.pipette, 'pipette')
+        events.attach_mock(module.tips, 'tips')
+        module.prepare_samples(MagicMock())
+        actions = [c[0] for c in events.mock_calls
+                   if c[0] in ('pipette.return_tip', 'pipette.reset_tipracks', 'tips.reset')]
+        self.assertEqual(actions, ['pipette.return_tip', 'tips.reset'])
 
-        calls = [call for call in events.mock_calls
-                 if call[0] in ('shaker.set_target_temperature', 'shaker.deactivate_shaker',
-                                'shaker.set_shake_speed', 'shaker.deactivate_heater',
-                                'pipette.transfer', 'protocol.wait_for_tasks')]
-        self.assertEqual(calls[:2], [
-            unittest.mock.call.shaker.set_target_temperature(celsius=25),
-            unittest.mock.call.shaker.deactivate_shaker()])
-        index = 2
-        for timepoint in range(8):
-            self.assertEqual(calls[index], unittest.mock.call.shaker.deactivate_shaker())
-            self.assertTrue(all(call[0] == 'pipette.transfer'
-                                for call in calls[index + 1:index + 7]))
-            index += 7
-            self.assertEqual(calls[index], unittest.mock.call.shaker.set_shake_speed(900))
-            index += 1
-        self.assertEqual(
-            calls[index], unittest.mock.call.protocol.wait_for_tasks([
-                module.heater_shaker.set_shake_speed.return_value]))
-        index += 1
-        self.assertEqual(calls[index:], [
-            unittest.mock.call.shaker.deactivate_heater(),
-            unittest.mock.call.shaker.deactivate_shaker()])
-        module.heater_shaker.set_shake_speed.assert_has_calls(
-            [unittest.mock.call(900)] * 8)
-        module.heater_shaker.set_and_wait_for_shake_speed.assert_not_called()
-        ctx.wait_for_tasks.assert_called_once_with([
-            module.heater_shaker.set_shake_speed.return_value])
+    def test_expression_delay(self):
+        module = load_protocol()
+        module.heater_shaker = MagicMock()
+        ctx = MagicMock()
+        ctx.is_simulating.return_value = False
+        module.express(ctx)
+        self.assertEqual(ctx.delay.call_args_list, [call(seconds=3600)] * 24)
 
-    def test_simulated_shake_commands_end_with_shutdown(self):
-        commands = [command for command in self.commands
-                    if command.startswith(('Setting Heater-Shaker to Shake',
-                                           'Deactivating Shaker', 'Deactivating Heater',
-                                           'Waiting for tasks'))]
-        self.assertEqual(commands.count('Setting Heater-Shaker to Shake at 900 RPM'), 9)
-        self.assertEqual(commands[-2:], ['Deactivating Heater', 'Deactivating Shaker'])
-        self.assertEqual(commands[-4], 'Setting Heater-Shaker to Shake at 900 RPM')
-        self.assertTrue(commands[-3].startswith('Waiting for tasks'))
-
-    def test_liquid_declarations_and_loading_stages(self):
+    def test_liquid_loading(self):
         module = load_protocol()
         ctx = MagicMock()
-        ctx.params = SimpleNamespace(express_time=0)
-        ctx.is_simulating.return_value = True
-        media = MagicMock()
-        buffer = MagicMock()
-        buffer_wells = {f'A{channel}': MagicMock() for channel in range(1, 4)}
-        buffer.__getitem__.side_effect = buffer_wells.__getitem__
-        cultures = MagicMock()
-        wells = {f'{row}{column}': MagicMock() for column in range(1, 7) for row in 'ABCD'}
-        cultures.__getitem__.side_effect = wells.__getitem__
-        liquids = {name: object() for name in (
-            'Culture medium', 'Lysis buffer', *(f'Protein {i}' for i in range(1, 7)))}
-        events = []
-        ctx.define_liquid.side_effect = lambda **kwargs: (
-            events.append(('define', kwargs['name'])) or liquids[kwargs['name']])
-        media['A1'].load_liquid.side_effect = lambda **kwargs: events.append(('medium', kwargs))
-        for channel, well in buffer_wells.items():
-            well.load_liquid.side_effect = (
-                lambda channel=channel, **kwargs: events.append(('lysis', channel, kwargs)))
-        for name, well in wells.items():
-            well.load_liquid.side_effect = lambda name=name, **kwargs: events.append(('culture', name, kwargs))
-        ctx.pause.side_effect = lambda *_: events.append(('pause',))
+        module.media = MagicMock()
+        module.buffer = MagicMock()
+        module.cultures = MagicMock()
+        module.heater_shaker = MagicMock()
+        liquids = [object() for _ in range(14)]
+        ctx.define_liquid.side_effect = liquids
+        module.define_liquids(ctx)
+        self.assertEqual([c.kwargs['name'] for c in ctx.define_liquid.call_args_list],
+                         ['Culture medium', 'Lysis buffer'] + [f'Protein {n}' for n in range(1, 13)])
+        module.media['A1'].load_liquid.assert_called_once_with(
+            liquid=liquids[0], volume=420000)
+        self.assertEqual(module.buffer.__getitem__.return_value.load_liquid.call_args_list,
+                         [call(liquid=liquids[1], volume=10000)] * 3)
+        module.inoculate(ctx)
+        self.assertEqual(module.cultures.__getitem__.call_args_list, [
+            call(f'{row}{n % 6 + 1}') for n in range(12)
+            for row in ('AB' if n < 6 else 'CD')])
+        self.assertEqual(module.cultures.__getitem__.return_value.load_liquid.call_count, 24)
+        for n, liquid in enumerate(module.culture_liquids):
+            self.assertEqual(module.cultures.__getitem__.return_value.load_liquid.call_args_list[n * 2:n * 2 + 2],
+                             [call(liquid=liquid, volume=15000)] * 2)
 
-        def setup(_):
-            module.media = media
-            module.buffer = buffer
-            module.cultures = cultures
-            module.samples = MagicMock()
-            module.heater_shaker = MagicMock()
-            module.pipette = MagicMock()
-            module.pipette.pick_up_tip.side_effect = lambda: events.append(('fill',))
-            module.tips = MagicMock()
-            module.fill_tips = MagicMock()
-
-        with patch.object(module, 'setup', side_effect=setup):
-            module.run(ctx)
-        self.assertEqual(events[:8], [('define', name) for name in liquids])
-        self.assertEqual(events[8], ('medium', {'liquid': liquids['Culture medium'], 'volume': 420000}))
-        self.assertEqual(events[9:12], [
-            ('lysis', f'A{channel}', {'liquid': liquids['Lysis buffer'], 'volume': 10000})
-            for channel in range(1, 4)])
-        self.assertEqual(events[12:14], [('fill',), ('pause',)])
-        self.assertEqual(events[14:], [
-            ('culture', f'{row}{column}', {'liquid': liquids[f'Protein {column}'], 'volume': 15000})
-            for column in range(1, 7) for row in 'ABCD'])
-
-    def test_fill_plate(self):
-        definitions = {
-            name: json.loads((ROOT / 'custom_labware' / f'{name}.json').read_text())
-            for name in ('omega_24_wellplate_25000ul', 'omega_1_reservoir_600ml')
-        }
-        original_dispense = InstrumentContext.dispense
-        ctx = simulate.get_protocol_api(
-            '2.28', robot_type='Flex', extra_labware=definitions)
-        ctx.params._initialize_parameter('express_time', 1)
-        dispenses = []
-
-        def record_dispense(instrument, volume, location, *args, **kwargs):
-            if len(dispenses) < 4:
-                dispenses.append((volume, location))
-            return original_dispense(instrument, volume, location, *args, **kwargs)
-
-        with patch.object(InstrumentContext, 'dispense', record_dispense):
-            load_protocol().run(ctx)
-
-        self.assertEqual([volume for volume, _ in dispenses], [1000, 1000, 1000, 750])
-        self.assertEqual(4 * sum(volume for volume, _ in dispenses), 15000)
-        point = dispenses[0][1].point
-        self.assertTrue(all(location.point == point for _, location in dispenses))
-        wells = next(iter(ctx.loaded_modules.values())).labware.child
+    def test_fill_geometry(self):
+        commands = self.commands
+        aspirations = [c for c in commands if c.startswith('Aspirating')
+                       and 'from A1 of Omega 1 Well Reservoir' in c]
+        self.assertEqual([float(c.split()[1]) for c in aspirations], [1000, 1000, 1000, 750])
+        self.assertEqual([v for v, _ in self.fill_locations], [1000, 1000, 1000, 750])
+        point = self.fill_locations[0][1].point
         for row in range(8):
             for column in range(12):
-                well = wells[f'{"ABCD"[row // 2]}{column // 2 + 1}']
+                well = self.module.cultures[f'{"ABCD"[row // 2]}{column // 2 + 1}']
                 centre = well.top().point
                 self.assertLess(abs(point.x + 9 * column - centre.x), 8.6)
                 self.assertLess(abs(point.y - 9 * row - centre.y), 8.6)
                 self.assertAlmostEqual(point.z, centre.z - 20)
-        commands = ctx.commands()
-        medium_aspirations = [
-            command for command in commands
-            if 'from A1 of Omega 1 Well Reservoir 600 mL' in command
-            and command.startswith('Aspirating')
-        ]
-        self.assertEqual([
-            float(command.split()[1]) for command in medium_aspirations
-        ], [1000, 1000, 1000, 750])
-        open_latch = next(i for i, c in enumerate(commands) if c.startswith('Unlatching'))
-        inoculate = next(i for i, c in enumerate(commands) if c.startswith('Pausing robot operation: Inoculate'))
-        close_latch = next(i for i, c in enumerate(commands[open_latch + 1:], open_latch + 1) if c.startswith('Latching'))
-        self.assertLess(open_latch, inoculate)
-        self.assertLess(inoculate, close_latch)
-        self.assertEqual(sum(c.startswith('Aspirating 1000.0 uL from') and 'Omega E-Z Select' in c for c in commands), 48)
-
-
-def load_protocol():
-    spec = importlib.util.spec_from_file_location('expression_time_flex', PROTOCOL)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+        self.assertEqual(sum(c.startswith('Setting Heater-Shaker to Shake at 900 RPM')
+                             for c in commands), 9)
+        self.assertTrue(any(c.startswith('Waiting for tasks') for c in commands))
 
 
 if __name__ == '__main__':
