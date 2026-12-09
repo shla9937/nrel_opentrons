@@ -31,29 +31,20 @@
             "x": 63.88,
             "y": 42.74,
             "z": 7.3,
-            "geometryDefinitionId": "assumedShallowV"
+            "geometryDefinitionId": "assumedFlatBottom"
         }
     },
     "innerLabwareGeometry": {
-        "assumedShallowV": {
+        "assumedFlatBottom": {
             "sections": [
                 {
                     "shape": "cuboidal",
-                    "topHeight": 79.9162581884,
-                    "bottomHeight": 5,
-                    "topXDimension": 108.7,
-                    "topYDimension": 71.3,
-                    "bottomXDimension": 108.7,
-                    "bottomYDimension": 71.3
-                },
-                {
-                    "shape": "cuboidal",
-                    "topHeight": 5,
+                    "topHeight": 77.4162581884,
                     "bottomHeight": 0,
                     "topXDimension": 108.7,
                     "topYDimension": 71.3,
                     "bottomXDimension": 108.7,
-                    "bottomYDimension": 0
+                    "bottomYDimension": 71.3
                 }
             ]
         }
@@ -61,7 +52,7 @@
     "groups": [
         {
             "metadata": {
-                "wellBottomShape": "v"
+                "wellBottomShape": "flat"
             },
             "wells": [
                 "A1"

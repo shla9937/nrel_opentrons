@@ -35,14 +35,14 @@ per tip three times and 750 uL once: 15 mL per well, 360 mL total, with
 the latch and pauses for manual inoculation
 on the heater-shaker; resume after inoculating to close the latch.
 
-The reservoir's liquid-height model assumes a 5 mm-tall V trough below a
+The reservoir's liquid-height model assumes a flat bottom and a single
 108.7 × 71.3 mm rectangular section. The model reaches the rated 600 mL at
-79.92 mm above the well bottom, below the 83.3 mm well depth. It is an
+77.42 mm above the well bottom, below the 83.3 mm well depth. It is an
 approximation, not a measured profile. Replace the old reservoir definition
 by reimporting the updated JSON before reanalysing the protocol. Media
 aspiration targets 5 mm below the predicted end-of-aspiration meniscus.
-At 60 mL remaining, the predicted tip position is only 0.24 mm above the
-highest part of the assumed V floor; that is not a verified clearance.
+At 60 mL remaining, the predicted tip position is 2.74 mm above the
+assumed flat bottom; that is not a verified clearance.
 
 The full-head fill is **not physically verified**. The plate definition uses
 an estimated 18.7 mm pitch while the tip groups are spaced 18 mm apart.
