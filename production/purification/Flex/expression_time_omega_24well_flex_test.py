@@ -41,7 +41,7 @@ def setup(protocol):
     fill_adapter = protocol.load_adapter('opentrons_flex_96_tiprack_adapter', 'A3')
     fill_tips = fill_adapter.load_labware('opentrons_flex_96_tiprack_1000ul')
     lid = protocol.load_lid_stack('opentrons_tough_universal_lid', 'C2', quantity=1)
-    
+
 
 def define_liquids(protocol):
     global culture_liquids
@@ -85,7 +85,7 @@ def inoculate(protocol):
 def prepare_samples(protocol):
     pipette.configure_nozzle_layout(style=protocol_api.COLUMN, start='A12', tip_racks=[tips])
     pipette.pick_up_tip(tips['A1'])
-    for column in range(12):
+    for column in range(0,12,11):
         source = buffer[f'A{column // 4 + 1}']
         pipette.transfer(250, source.meniscus(z=-1, target='end'), samples[f'A{column + 1}'], new_tip='never')
     pipette.return_tip()
@@ -97,7 +97,7 @@ def express(protocol):
     heater_shaker.set_shake_speed(900)
     for hour in range(0, 24): # this is 4 hours ahead of schedule to get a -4 point (28 hours to expression)
         if not protocol.is_simulating():
-            protocol.delay(seconds=3600) # only count hour chunks instead of one long call (ended badly last time)
+            protocol.delay(seconds=1) # only count hour chunks instead of one long call (ended badly last time)
 
 
 def sample_cultures(protocol):
@@ -106,10 +106,10 @@ def sample_cultures(protocol):
     heater_shaker.deactivate_shaker()
     start_time = time.time()
 
-    for hour in range(0, 32, 4): # -4, 0, 4, 8, 12, 16, 20, 24 hour time points
+    for hour in range(0, 32, 28): # -4, 0, 4, 8, 12, 16, 20, 24 hour time points
         if not protocol.is_simulating():
-            while time.time() - start_time < hour * 3600:
-                protocol.delay(seconds=60)
+            while time.time() - start_time < hour * 1:
+                protocol.delay(seconds=1)
 
         heater_shaker.deactivate_shaker()
         destination_row = 'ABCDEFGH'[hour // 4]
