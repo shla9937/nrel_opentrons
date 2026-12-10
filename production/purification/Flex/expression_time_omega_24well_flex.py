@@ -26,7 +26,7 @@ def run(protocol: protocol_api.ProtocolContext):
 
 
 def setup(protocol):
-    global tips, pipette, heater_shaker, cultures, samples, buffer, media, fill_tips
+    global tips, pipette, heater_shaker, cultures, samples, buffer, media, fill_tips, lid
     protocol.load_trash_bin('D1')
     tips = protocol.load_labware('opentrons_flex_96_tiprack_1000ul', 'D3')
     pipette = protocol.load_instrument('flex_96channel_1000')
@@ -40,6 +40,7 @@ def setup(protocol):
     media = protocol.load_labware('omega_1_reservoir_600ml', 'A2', namespace='custom_beta', version=1)
     fill_adapter = protocol.load_adapter('opentrons_flex_96_tiprack_adapter', 'A3')
     fill_tips = fill_adapter.load_labware('opentrons_flex_96_tiprack_1000ul')
+    lid = protocol.load_lid_stack('opentrons_tough_universal_lid', 'C2', quantity=1)
 
 
 def define_liquids(protocol):
@@ -94,7 +95,7 @@ def prepare_samples(protocol):
 def express(protocol):
     heater_shaker.set_target_temperature(celsius=45) # roughly 37C
     heater_shaker.set_shake_speed(900)
-    for hour in range(0, 24): # this is 4 hours ahead of schedule to get a -4 point
+    for hour in range(0, 24): # this is 4 hours ahead of schedule to get a -4 point (28 hours to expression)
         if not protocol.is_simulating():
             protocol.delay(seconds=3600) # only count hour chunks instead of one long call (ended badly last time)
 
@@ -105,7 +106,7 @@ def sample_cultures(protocol):
     heater_shaker.deactivate_shaker()
     start_time = time.time()
 
-    for hour in range(0, 32, 4): # -4, 0, 4, 8, 12, 16, 20, 24 hour timepoints
+    for hour in range(0, 32, 4): # -4, 0, 4, 8, 12, 16, 20, 24 hour time points
         if not protocol.is_simulating():
             while time.time() - start_time < hour * 3600:
                 protocol.delay(seconds=60)
@@ -117,7 +118,7 @@ def sample_cultures(protocol):
             source = cultures[f'{source_row}{protein % 6 + 1}']
             destination = samples[f'{destination_row}{protein + 1}']
             pipette.transfer(500, source.bottom(10), destination.bottom(3), mix_after=(3, 250), new_tip='once')
-        shake_task = heater_shaker.set_shake_speed(900)
-    protocol.wait_for_tasks([shake_task])
+        heater_shaker.set_shake_speed(900)
+    protocol.move_lid(source_location=lid, new_location=samples, use_gripper=True)
     heater_shaker.deactivate_heater()
     heater_shaker.deactivate_shaker()
