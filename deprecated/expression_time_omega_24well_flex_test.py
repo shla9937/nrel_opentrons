@@ -5,10 +5,10 @@ from opentrons.types import Point
 
 
 metadata = {
-    'protocolName': 'Expression time Omega 24-well - Flex',
+    'protocolName': 'TEST - Expression time Omega 24-well - Flex',
     'author': 'Shawn Laursen',
     'description': (
-        'Six proteins, four cultures each; eight 1 mL samples per protein. '
+        'Twelve proteins, two cultures each; eight 500 µL samples per protein. '
         'The Omega definition and liquid-handling clearances are unverified.')}
 requirements = {'robotType': 'Flex', 'apiLevel': '2.28'}
 
@@ -26,7 +26,7 @@ def run(protocol: protocol_api.ProtocolContext):
 
 
 def setup(protocol):
-    global tips, pipette, heater_shaker, cultures, samples, buffer, media, fill_tips
+    global tips, pipette, heater_shaker, cultures, samples, buffer, media, fill_tips, lid
     protocol.load_trash_bin('D1')
     tips = protocol.load_labware('opentrons_flex_96_tiprack_1000ul', 'D3')
     pipette = protocol.load_instrument('flex_96channel_1000')
@@ -40,6 +40,7 @@ def setup(protocol):
     media = protocol.load_labware('omega_1_reservoir_600ml', 'A2', namespace='custom_beta', version=1)
     fill_adapter = protocol.load_adapter('opentrons_flex_96_tiprack_adapter', 'A3')
     fill_tips = fill_adapter.load_labware('opentrons_flex_96_tiprack_1000ul')
+    lid = protocol.load_lid_stack('opentrons_tough_universal_lid', 'C2', quantity=1)
 
 
 def define_liquids(protocol):
@@ -47,10 +48,10 @@ def define_liquids(protocol):
     medium = protocol.define_liquid(name='Culture medium', description='Medium for 24 cultures', display_color='#D4AD32')
     lysis = protocol.define_liquid(name='Lysis buffer', description='Lysis buffer for samples', display_color='#D4AD32')
     culture_liquids = []
-    for column in range(1, 7):
+    for column in range(1, 13):
         culture_liquids.append(protocol.define_liquid(
             name=f'Protein {column}', description=f'Protein {column} culture',
-            display_color=('#009E73', '#E69F00', '#0072B2', '#D55E00', '#CC79A7', '#F0E442')[column - 1]))
+            display_color=('#009E73', '#E69F00', '#0072B2', '#D55E00', '#CC79A7', '#F0E442')[(column - 1) % 6]))
     media['A1'].load_liquid(liquid=medium, volume=420000)
     for channel in range(1, 4):
         buffer[f'A{channel}'].load_liquid(liquid=lysis, volume=10000)
@@ -75,21 +76,26 @@ def inoculate(protocol):
     protocol.pause('Inoculate all 24 wells on the heater-shaker, then resume.')
     heater_shaker.close_labware_latch()
 
-    for column, liquid in enumerate(culture_liquids, start=1):
-        for row in 'ABCD':
+    for index, liquid in enumerate(culture_liquids):
+        column = index % 6 + 1
+        for row in ('AB' if index < 6 else 'CD'):
             cultures[f'{row}{column}'].load_liquid(liquid=liquid, volume=15000)
 
 
 def prepare_samples(protocol):
     pipette.configure_nozzle_layout(style=protocol_api.COLUMN, start='A12', tip_racks=[tips])
-    pipette.transfer(500, [well.meniscus(z=-1, target='end') for well in buffer.wells()[:3]],
-                     samples.rows()[0][:6], new_tip='once')
+    pipette.pick_up_tip(tips['A1'])
+    for column in range(0,12,11):
+        source = buffer[f'A{column // 4 + 1}']
+        pipette.transfer(250, source.meniscus(z=-1, target='end'), samples[f'A{column + 1}'], new_tip='never')
+    pipette.return_tip()
+    tips.reset()
 
 
 def express(protocol):
     heater_shaker.set_target_temperature(celsius=45) # roughly 37C
     heater_shaker.set_shake_speed(900)
-    for hour in range(0, 28):
+    for hour in range(0, 24): # this is 4 hours ahead of schedule to get a -4 point (28 hours to expression)
         if not protocol.is_simulating():
             protocol.delay(seconds=1) # only count hour chunks instead of one long call (ended badly last time)
 
@@ -100,18 +106,19 @@ def sample_cultures(protocol):
     heater_shaker.deactivate_shaker()
     start_time = time.time()
 
-    for hour in range(0, 24, 3):
+    for hour in range(0, 32, 28): # -4, 0, 4, 8, 12, 16, 20, 24 hour time points
         if not protocol.is_simulating():
-            while time.time() - start_time < hour * 60:
+            while time.time() - start_time < hour * 1:
                 protocol.delay(seconds=1)
 
         heater_shaker.deactivate_shaker()
-        source_row = 'ABCD'[hour // 6]
-        destination_row = 'ABCDEFGH'[hour // 3]
-        for column in range(1, 7):
-            source = cultures[f'{source_row}{column}']
-            destination = samples[f'{destination_row}{column}']
-            pipette.transfer(1000, source.bottom(10), destination.bottom(3), mix_after=(3, 500), new_tip='once')
+        destination_row = 'ABCDEFGH'[hour // 4]
+        for protein in range(12):
+            source_row = ('AB' if protein < 6 else 'CD')[hour // 16]
+            source = cultures[f'{source_row}{protein % 6 + 1}']
+            destination = samples[f'{destination_row}{protein + 1}']
+            pipette.transfer(500, source.bottom(10), destination.bottom(3), mix_after=(3, 250), new_tip='once')
         heater_shaker.set_shake_speed(900)
+    protocol.move_lid(source_location=lid, new_location=samples, use_gripper=True)
     heater_shaker.deactivate_heater()
     heater_shaker.deactivate_shaker()

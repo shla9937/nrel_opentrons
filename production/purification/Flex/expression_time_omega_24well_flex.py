@@ -88,6 +88,7 @@ def prepare_samples(protocol):
     for column in range(12):
         source = buffer[f'A{column // 4 + 1}']
         pipette.transfer(250, source.meniscus(z=-1, target='end'), samples[f'A{column + 1}'], new_tip='never')
+    pipette.blow_out(buffer[f'A{column // 4 + 1}'])
     pipette.return_tip()
     tips.reset()
 
