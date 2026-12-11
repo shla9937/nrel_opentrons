@@ -103,7 +103,6 @@ def express(protocol):
 
 def sample_cultures(protocol):
     pipette.configure_nozzle_layout(style=protocol_api.SINGLE, start='H12', tip_racks=[tips])
-    heater_shaker.set_target_temperature(celsius=25)
     heater_shaker.deactivate_shaker()
     start_time = time.time()
 
@@ -111,6 +110,9 @@ def sample_cultures(protocol):
         if not protocol.is_simulating():
             while time.time() - start_time < hour * 3600:
                 protocol.delay(seconds=60)
+
+        if hour == 4:
+            heater_shaker.set_target_temperature(celsius=25)
 
         heater_shaker.deactivate_shaker()
         destination_row = 'ABCDEFGH'[hour // 4]
