@@ -37,6 +37,11 @@ def add_parameters(parameters: protocol_api.Parameters):
         display_name="Reconstitute DNA?",
         description="On = add water to DNA, Off = DNA already has water",
         default=True)
+    parameters.add_bool(
+        variable_name="heater_shaker_installed",
+        display_name="Heater-Shaker installed in B1?",
+        description="Load the Heater-Shaker module in slot B1",
+        default=False)
 
 def run(protocol):
     protocol.set_rail_lights(True)
@@ -55,7 +60,12 @@ def setup(protocol):
     tips24_adapter = protocol.load_adapter('opentrons_flex_96_tiprack_adapter', 'A3')
 
     # B row
-    empty_tiprack = protocol.load_labware('opentrons_flex_96_tiprack_1000ul', 'B1')
+    if protocol.params.heater_shaker_installed:
+        heater_shaker = protocol.load_module('heaterShakerModuleV1', 'B1')
+        heater_shaker_adapter = heater_shaker.load_adapter('opentrons_universal_flat_adapter')
+        empty_tiprack = heater_shaker_adapter.load_labware('opentrons_flex_96_tiprack_1000ul')
+    else:
+        empty_tiprack = protocol.load_labware('opentrons_flex_96_tiprack_1000ul', 'B1')
     tips1000 = protocol.load_labware('opentrons_flex_96_tiprack_1000ul', 'B2')
 
     # C row
@@ -68,8 +78,7 @@ def setup(protocol):
 
     # D row
     trash = protocol.load_trash_bin ('D1') 
-    
-    expression_plate = protocol.load_labware('thomsoninstrument_24_wellplate_10400ul', 'D2')
+    expression_plate = protocol.load_labware('omega_24_wellplate_25000ul', 'D2')
     media = protocol.load_labware('omega_1_reservoir_600ml', 'D4')
    
     pipette = protocol.load_instrument('flex_96channel_1000')
@@ -151,6 +160,6 @@ def add_dna(protocol):
 def add_media(protocol):
     protocol.move_labware(media, 'D3', use_gripper=True)
     pickup_24(protocol)
-    pipette.transfer(5000, media.wells()[0], expression_plate.wells()[0], new_tip='never')
+    pipette.transfer(15000, media.wells()[0], expression_plate.wells()[0], new_tip='never')
     pipette.transfer(50, temp_block.wells()[0], expression_plate.wells()[0], mix_after=(3, 100), new_tip='never')
     pipette.drop_tip()
