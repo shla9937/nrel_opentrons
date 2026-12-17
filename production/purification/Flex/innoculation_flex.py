@@ -62,8 +62,8 @@ def setup(protocol):
     # B row
     if protocol.params.heater_shaker_installed:
         heater_shaker = protocol.load_module('heaterShakerModuleV1', 'B1')
-        heater_shaker_adapter = heater_shaker.load_adapter('opentrons_universal_flat_adapter')
-        empty_tiprack = heater_shaker_adapter.load_labware('opentrons_flex_96_tiprack_1000ul')
+        empty_tiprack = heater_shaker.load_labware('opentrons_flex_96_tiprack_1000ul')
+        heater_shaker.close_labware_latch()
     else:
         empty_tiprack = protocol.load_labware('opentrons_flex_96_tiprack_1000ul', 'B1')
     tips1000 = protocol.load_labware('opentrons_flex_96_tiprack_1000ul', 'B2')
